@@ -61,8 +61,14 @@ cases = sgio.read_output_state(
     sg=sg,
     tool_version='4.1',
 )
-stress = cases[0].getState('esm').data
+stress = cases[0].getState('esm')
+stress.data[12]     # {element_id: [values]} lookup, fine inside a loop
+stress.data_array   # NumPy array, one row per entity
+stress.entity_ids   # entity id of each row of data_array
 ```
+
+`data` is a read-only mapping; to process a whole field at once (filtering,
+statistics, plotting), use `data_array` with `entity_ids` instead.
 
 See {doc}`/examples/read_vabs_output_d` for the VABS walkthrough including
 Gmsh export, and {doc}`/examples/read_sc_output_state` for SwiftComp.

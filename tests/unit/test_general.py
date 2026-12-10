@@ -70,6 +70,35 @@ class TestState:
         assert state.entity_ids is None
         assert state.data == [7.0, 8.0]
 
+    def test_field_data_view_matches_arrays(self):
+        """``data`` should read the same as a dict built from the arrays."""
+        state = State(data=np.arange(6.0).reshape(3, 2), entity_ids=np.array([7, 3, 5]))
+
+        expected = dict(zip(state.entity_ids.tolist(), state.data_array.tolist()))
+
+        assert dict(state.data) == expected
+        assert state.data[3] == [2.0, 3.0]
+        assert 5 in state.data and 4 not in state.data
+        with pytest.raises(KeyError):
+            state.data[4]
+
+    def test_field_data_view_is_read_only(self):
+        """Writing through the view must fail instead of silently editing a copy."""
+        state = State(data={1: [3.0, 4.0]})
+
+        with pytest.raises(TypeError):
+            state.data[1] = [0.0, 0.0]
+
+    def test_field_data_view_follows_entity_id_changes(self):
+        """The cached row index must not go stale when entities change."""
+        state = State(data={1: [1.0], 2: [2.0]})
+        assert state.data[2] == [2.0]
+
+        state.addData([9.0], loc=8)
+        state.entity_ids += 10
+
+        assert dict(state.data) == {11: [1.0], 12: [2.0], 18: [9.0]}
+
 
 class TestStateCase:
     """Test load-case container semantics."""

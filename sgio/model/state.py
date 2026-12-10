@@ -1,8 +1,36 @@
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
 from typing import Iterable, Optional, Union
 
 import numpy as np
+
+
+class _FieldDataView(Mapping):
+    """Read-only ``{entity_id: values}`` view over a State's arrays.
+
+    Each lookup is O(1): the row index is built once by the owning State
+    and shared by every view, so ``state.data[eid]`` is cheap inside a loop.
+    """
+
+    def __init__(self, index: dict[int, int], data: np.ndarray):
+        self._index = index
+        self._data = data
+
+    def __getitem__(self, eid: int) -> Union[list, float]:
+        return self._data[self._index[eid]].tolist()
+
+    def __contains__(self, eid: object) -> bool:
+        return eid in self._index
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._index)
+
+    def __len__(self) -> int:
+        return len(self._index)
+
+    def __repr__(self) -> str:
+        return f'{type(self).__name__}({len(self)} entities)'
 
 
 class State():
@@ -17,8 +45,11 @@ class State():
     ----------
     name : str
         The name of the state.
-    data : np.ndarray
-        The data associated with the state as a NumPy array.
+    data : Mapping or list
+        Read-only ``{entity_id: values}`` mapping for field data, or a list
+        for point data. Lookups are O(1); for bulk work use ``data_array``.
+    data_array : np.ndarray
+        The underlying NumPy array.
         Shape: (n_entities, n_components) for field data
         Shape: (n_components,) for point data
     label : list of str
@@ -75,6 +106,9 @@ class State():
         """
         self.name: str = name
         self.label: list[str] = label if label is not None else []
+        # entity_id -> row cache, rebuilt when _entity_ids is replaced
+        self._index: dict[int, int] = {}
+        self._index_ids: Optional[np.ndarray] = None
 
         if location and location not in ('node', 'element', 'element_node'):
             raise ValueError(
@@ -99,19 +133,23 @@ class State():
             )
 
     @property
-    def data(self) -> Union[dict, list, np.ndarray]:
-        """Get data in backward-compatible format.
+    def data(self) -> Union[Mapping, list]:
+        """Get data as an ``{entity_id: values}`` mapping or a list.
 
-        For backward compatibility, this returns dict/list format.
-        Use `data_array` to get the NumPy array directly.
+        For field data this is a read-only view: ``state.data[eid]`` costs
+        O(1), so it is safe inside a loop. Writing to it raises ``TypeError``;
+        assign to ``state.data`` instead. For whole-field work use
+        ``data_array`` together with ``entity_ids``.
 
         Returns
         -------
-        dict or list
-            - dict: {entity_id: [values], ...} for field data
+        Mapping or list
+            - Mapping: {entity_id: [values], ...} for field data
             - list: [values, ...] for point data
         """
-        return self._to_dict()
+        if self._entity_ids is None:
+            return self._data.tolist()
+        return _FieldDataView(self._row_index(), self._data)
 
     @data.setter
     def data(self, value: Union[dict, list, np.ndarray]) -> None:
@@ -148,8 +186,20 @@ class State():
 
     @entity_ids.setter
     def entity_ids(self, value: Optional[np.ndarray]) -> None:
-        """Set entity IDs."""
+        """Set entity IDs.
+
+        Assign a new array rather than editing ``entity_ids`` in place, so the
+        lookup index behind ``data`` is rebuilt.
+        """
         self._entity_ids = value
+        self._index_ids = None  # also catches `state.entity_ids += k` (same object)
+
+    def _row_index(self) -> dict[int, int]:
+        """Return the entity_id -> row map, rebuilt if entity_ids was replaced."""
+        if self._index_ids is not self._entity_ids:
+            self._index = {eid: row for row, eid in enumerate(self._entity_ids.tolist())}
+            self._index_ids = self._entity_ids
+        return self._index
 
     def _from_dict(self, data: dict) -> None:
         """Convert dict format to NumPy arrays."""
@@ -349,12 +399,10 @@ class StateCase():
             if isinstance(data, list):
                 self._states[name].data = data
             elif isinstance(data, dict):
-                current_data = self._states[name].data
-                if isinstance(current_data, dict):
-                    merged_data = {**current_data, **data}
-                    self._states[name].data = merged_data
-                else:
-                    self._states[name].data = data
+                state = self._states[name]
+                if state.is_field_data():
+                    data = {**state.data, **data}
+                state.data = data
 
     def at(self, locs: Iterable, state_name=None):
         """Return all states with data at the given locations."""
