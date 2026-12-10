@@ -2,7 +2,7 @@
 
 An SG manifest (``*.sg.json``) carries the SG-level parameters that no model
 file format can express, and references exactly one model file by a path
-relative to the manifest. See ``docs/adr/0001-sg-manifest-as-primary-file.md``.
+relative to the manifest.
 """
 
 from __future__ import annotations
