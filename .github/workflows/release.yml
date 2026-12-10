@@ -1,0 +1,45 @@
+name: Release to PyPI
+
+# Push a tag such as v0.14.0 to test, build and publish that version.
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Check tag matches sgio/_version.py
+        run: |
+          version=$(sed -nE 's/^__version__ = "(.+)"$/\1/p' sgio/_version.py)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match sgio/_version.py ($version)"
+            exit 1
+          fi
+
+      - name: Test
+        run: uv run --extra dev pytest tests
+
+      - name: Build
+        run: uv build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # PyPI trusted publishing, no API token stored
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
