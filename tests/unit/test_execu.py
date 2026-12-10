@@ -1,6 +1,7 @@
 """Unit tests for solver success detection in ``sgio.utils.execu.run``."""
 from __future__ import annotations
 
+import os
 import subprocess as sbp
 
 import pytest
@@ -13,8 +14,9 @@ from sgio._exceptions import (
     VABSError,
 )
 
-SC_FULL_PATH = r'C:\Program Files\AnalySwift\SwiftComp.exe'
-VABS_FULL_PATH = r'C:\Program Files\AnalySwift\VABS.exe'
+# Native separators: ``run`` takes the solver name from os.path.basename
+SC_FULL_PATH = os.path.join(os.sep, 'AnalySwift', 'SwiftComp.exe')
+VABS_FULL_PATH = os.path.join(os.sep, 'AnalySwift', 'VABS.exe')
 
 
 def _fake_solver(monkeypatch, resolved: str, stdout: str) -> list:

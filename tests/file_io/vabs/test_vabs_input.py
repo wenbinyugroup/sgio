@@ -126,14 +126,14 @@ def test_vabs_format_conversion_multiple_cases(test_data_dir, temp_dir):
 @pytest.mark.vabs
 @pytest.mark.requires_solver
 @pytest.mark.slow
+@pytest.mark.skipif(shutil.which('vabs') is None, reason='VABS not installed')
 def test_vabs_solver_execution(test_data_dir, temp_dir):
     """Test VABS solver execution.
     
     This test verifies that the VABS solver can be executed on
     converted files. Requires VABS to be installed.
     
-    Note: This test is marked as 'requires_solver' and 'slow' and
-    will be skipped unless explicitly requested.
+    Skipped when ``vabs`` is not on PATH.
     """
     test_cases = [
         {
