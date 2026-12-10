@@ -880,9 +880,11 @@ def _line_trace(
     if dash is not None:
         line['dash'] = dash
     if len(coords) == 2:
+        # Plotly's default line simplification drops short, nearly collinear
+        # segments, which erases fine-mesh edges (Scatter3d has no such option)
         return go.Scatter(
             x=coords[0], y=coords[1], mode='lines',
-            line=line, name=name, hoverinfo=hoverinfo,
+            line=dict(line, simplify=False), name=name, hoverinfo=hoverinfo,
         )
     return go.Scatter3d(
         x=coords[0], y=coords[1], z=coords[2], mode='lines',
@@ -915,6 +917,8 @@ def _points_trace(
         kwargs['line'] = line
         kwargs['opacity'] = opacity
     if d == 2:
+        if 'line' in kwargs:
+            kwargs['line']['simplify'] = False  # see _line_trace
         return go.Scatter(x=arr[:, 0], y=arr[:, 1], **kwargs)
     return go.Scatter3d(x=arr[:, 0], y=arr[:, 1], z=arr[:, 2], **kwargs)
 

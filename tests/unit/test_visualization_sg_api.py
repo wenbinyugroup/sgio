@@ -45,3 +45,13 @@ def test_plot_sg_plotly_returns_figure_and_writes_html(tmp_path):
     assert len(figure.data) == 2
     assert output_html.is_file()
 
+
+
+def test_plot_sg_plotly_2d_lines_are_not_simplified():
+    """Plotly line simplification would drop fine-mesh edges, so it must be off."""
+    figure = plot_sg_plotly(_sample_sg())
+
+    line_traces = [t for t in figure.data if t.type == "scatter" and "lines" in t.mode]
+
+    assert line_traces
+    assert all(t.line.simplify is False for t in line_traces)
