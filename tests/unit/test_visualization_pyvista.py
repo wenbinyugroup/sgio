@@ -274,6 +274,7 @@ def test_plot_pyvista_local_axes_renders_named_vtm_blocks_and_html(tmp_path):
 @pytest.mark.unit
 def test_create_pyvista_plotter_rejects_unknown_scalar_field():
     """Selected coloring data must exist on the converted mesh."""
+    pytest.importorskip("pyvista")
     with pytest.raises(ValueError, match="Scalar field 'missing'"):
         create_pyvista_plotter(_sample_mesh(), scalars="missing")
 
