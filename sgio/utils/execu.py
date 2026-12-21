@@ -21,7 +21,12 @@ from sgio._exceptions import (
 logger = logging.getLogger(__name__)
 
 
-def run(cmd: Union[List[str], tuple], timeout: int) -> sbp.CompletedProcess:
+def run(
+    cmd: Union[List[str], tuple],
+    timeout: int,
+    *,
+    cwd: Union[str, os.PathLike[str], None] = None,
+) -> sbp.CompletedProcess:
     """Run external solver command with error handling.
     
     Executes a command using subprocess and handles SwiftComp/VABS-specific
@@ -33,7 +38,10 @@ def run(cmd: Union[List[str], tuple], timeout: int) -> sbp.CompletedProcess:
     cmd : list of str or tuple
         Command and arguments to execute
     timeout : int
-        Timeout in seconds for command execution
+        Timeout in seconds for command execution.
+    cwd : str or os.PathLike, optional
+        Working directory passed to the subprocess. The default inherits the
+        current directory.
     
     Returns
     -------
@@ -96,7 +104,8 @@ def run(cmd: Union[List[str], tuple], timeout: int) -> sbp.CompletedProcess:
             capture_output=True,
             text=True,
             timeout=timeout,
-            check=True
+            cwd=cwd,
+            check=True,
         )
 
         logger.info(f'return code: {out.returncode}')

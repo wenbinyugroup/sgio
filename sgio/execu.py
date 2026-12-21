@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Union, Literal
+from os import PathLike
+from typing import Literal, Union
 
 import sgio.utils.execu as sue
 import sgio.utils as sutl
@@ -41,7 +42,9 @@ def run(
     output_gmsh_format: bool = True,
     reduced_integration: bool = False,
     scrnout: bool = True,
-    timeout: float = 3600
+    timeout: float = 3600,
+    *,
+    cwd: Union[str, PathLike[str], None] = None,
 ) -> None:
     """Run external solvers (VABS or SwiftComp).
 
@@ -72,6 +75,9 @@ def run(
         Switch of printing solver messages (currently unused).
     timeout : float, default 3600
         Timeout in seconds for solver execution.
+    cwd : str or os.PathLike, optional
+        Working directory of the solver subprocess. Relative input paths are
+        interpreted from this directory. The default inherits the current directory.
 
     Returns
     -------
@@ -93,14 +99,14 @@ def run(
     solver_lower = solver.lower()
     
     if solver_lower.startswith('v'):
-        runVABS(solver, input_name, analysis, scrnout, timeout)
+        runVABS(solver, input_name, analysis, scrnout, timeout, cwd=cwd)
     elif solver_lower.startswith('s'):
         if isinstance(smdim, str):
             smdim = getModelDim(smdim)
         runSwiftComp(
             solver, input_name, analysis, smdim,
             aperiodic, output_gmsh_format, reduced_integration,
-            scrnout, timeout
+            scrnout, timeout, cwd=cwd,
         )
     else:
         raise ValueError(f"Unknown solver type: {solver}. Must start with 'v' (VABS) or 's' (SwiftComp).")
@@ -115,7 +121,9 @@ def runVABS(
     input_name: str,
     analysis: AnalysisType,
     scrnout: bool = True,
-    timeout: float = 3600
+    timeout: float = 3600,
+    *,
+    cwd: Union[str, PathLike[str], None] = None,
 ) -> None:
     """Run VABS solver.
 
@@ -136,6 +144,9 @@ def runVABS(
         Switch of printing solver messages (currently unused).
     timeout : float, default 3600
         Timeout in seconds for solver execution.
+    cwd : str or os.PathLike, optional
+        Working directory of the solver subprocess. Relative input paths are
+        interpreted from this directory. The default inherits the current directory.
 
     Returns
     -------
@@ -168,7 +179,7 @@ def runVABS(
                 f"failure-indices {VABS_FAILURE_INDICES}"
         raise ValueError(f"Invalid analysis type for VABS: {analysis}. Valid options: {valid}")
 
-    sue.run(cmd, int(timeout))
+    sue.run(cmd, int(timeout), cwd=cwd)
 
 
 def runSwiftComp(
@@ -180,7 +191,9 @@ def runSwiftComp(
     output_gmsh_format: bool = True,
     reduced_integration: bool = False,
     scrnout: bool = True,
-    timeout: float = 3600
+    timeout: float = 3600,
+    *,
+    cwd: Union[str, PathLike[str], None] = None,
 ) -> None:
     """Run SwiftComp solver.
 
@@ -210,6 +223,9 @@ def runSwiftComp(
         Switch of printing solver messages (currently unused).
     timeout : float, default 3600
         Timeout in seconds for solver execution.
+    cwd : str or os.PathLike, optional
+        Working directory of the solver subprocess. Relative input paths are
+        interpreted from this directory. The default inherits the current directory.
 
     Returns
     -------
@@ -262,5 +278,5 @@ def runSwiftComp(
     if reduced_integration:
         cmd.append('R')
 
-    sue.run(cmd, int(timeout))
+    sue.run(cmd, int(timeout), cwd=cwd)
 

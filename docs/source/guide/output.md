@@ -28,6 +28,27 @@ Each direction has its own entry point.
 | Effective properties | `.k` / `.K` | {func}`sgio.read_output_model` | a structural model ({ref}`ref_model`) |
 | Local state fields | `.ELE`, `.sn`, `.snm`, … | {func}`sgio.read_output_state` | a list of {class}`sgio.model.StateCase`, one per load case |
 
+## Run solvers in separate working directories
+
+For concurrent SwiftComp calls, give each subprocess its own working directory
+with the `cwd` argument to `sgio.run()`. SwiftComp uses fixed names for
+its scratch files in that directory. Pass the model input as an absolute path
+to keep `.k`, `.opt`, and `.ech` beside the model.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import sgio
+
+model = Path("plate.sg").absolute()
+with TemporaryDirectory() as work_dir:
+    sgio.run("SwiftComp", str(model), "h", smdim=2, cwd=work_dir)
+```
+
+Relative input paths are interpreted from `cwd`. Leaving `cwd` unset gives the
+solver the current working directory of the caller.
+
 ## Effective properties
 
 ```python
