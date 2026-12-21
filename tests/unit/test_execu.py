@@ -1,11 +1,14 @@
-"""Unit tests for solver success detection in ``sgio.utils.execu.run``."""
+"""Unit tests for launching solvers and checking their output."""
 from __future__ import annotations
 
 import os
 import subprocess as sbp
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+import sgio
 import sgio.utils.execu as sue
 from sgio._exceptions import (
     SwiftCompError,
@@ -104,3 +107,21 @@ class TestSolverOutputCheckWithResolvedPath:
         _fake_solver(monkeypatch, r'C:\tools\gmsh.exe', '')
 
         assert sue.run(['gmsh', 'a.geo'], timeout=10).returncode == 0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("solver", ["SwiftComp", "VABS"])
+@pytest.mark.parametrize("set_directory", [True, False])
+def test_run_passes_working_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, solver: str, set_directory: bool
+) -> None:
+    """Pass the requested working directory through both public solver paths."""
+    result = sbp.CompletedProcess([], 0, stdout=f"{solver} finished successfully\n", stderr="")
+    launch = Mock(return_value=result)
+    monkeypatch.setattr(sue.sbp, "run", launch)
+    monkeypatch.setattr(sue.shutil, "which", lambda name: None)
+    options = {"cwd": tmp_path} if set_directory else {}
+
+    sgio.run(solver, "model.sg", "h", **options)
+
+    assert launch.call_args.kwargs["cwd"] == (tmp_path if set_directory else None)

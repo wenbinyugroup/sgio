@@ -3,10 +3,12 @@
 This module tests the execution of external solvers (VABS, SwiftComp) with timeout handling.
 """
 import shutil
-
-import pytest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
+
+import sgio
 import sgio.utils.execu as sue
 from sgio import logger, configure_logging
 
@@ -130,3 +132,33 @@ def test_swiftcomp_failure_is_detected(tmp_path):
 
     with pytest.raises(SwiftCompError, match='Jacobian'):
         sgio.run('SwiftComp', sc_file, 'h', smdim=1)
+
+
+@pytest.mark.integration
+@pytest.mark.requires_solver
+@pytest.mark.swiftcomp
+@pytest.mark.skipif(shutil.which("SwiftComp") is None, reason="SwiftComp not installed")
+def test_swiftcomp_parallel_working_directories(tmp_path: Path, test_data_dir: Path) -> None:
+    """Run concurrent homogenizations with private solver scratch directories."""
+    source = test_data_dir / "swiftcomp" / "sg2-PL1-E" / "sg2-PL1-E-ORTHO.sg"
+    model_dir = tmp_path / "models"
+    model_dir.mkdir()
+    inputs = []
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = []
+        for index in range(2):
+            model = model_dir / f"model_{index}.sg"
+            shutil.copyfile(source, model)
+            inputs.append(model)
+            cwd = tmp_path / f"solver_{index}"
+            cwd.mkdir()
+            futures.append(
+                executor.submit(sgio.run, "SwiftComp", str(model), "h", smdim=2, cwd=cwd)
+            )
+        for future in futures:
+            future.result()
+
+    outputs = [model.with_suffix(".sg.k").read_bytes() for model in inputs]
+    assert b"mass matrix" in outputs[0].lower()
+    assert outputs[0] == outputs[1]
