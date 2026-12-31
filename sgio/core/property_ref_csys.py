@@ -147,6 +147,42 @@ def property_ref_csys_to_axes(csys: Iterable[float]) -> tuple[np.ndarray, np.nda
     return axis_y1, axis_y2, axis_y3
 
 
+def _cross_rows(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+    """Return the cross product of corresponding three-component rows."""
+    lx, ly, lz = left.T
+    rx, ry, rz = right.T
+    return np.column_stack((ly * rz - lz * ry, lz * rx - lx * rz, lx * ry - ly * rx))
+
+
+def _unit_rows(vectors: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Normalize rows and return a mask identifying the nondegenerate rows."""
+    norms = np.linalg.norm(vectors, axis=1)
+    # Match the scalar <= check so NaN propagates through the axes.
+    valid = ~(norms <= _EPS)
+    unit = np.zeros_like(vectors)
+    np.divide(vectors, norms[:, None], out=unit, where=valid[:, None])
+    return unit, valid
+
+
+def _csys_block_to_axes(
+    block: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Convert a float array of shape ``(n, 9)`` to ``(y1, y2, y3, valid)``.
+
+    Each axis has shape ``(n, 3)``. Degenerate rows have zero axes and a false
+    validity flag. Callers that require finite coordinates check them separately.
+    """
+    point_a, point_b, point_c = block[:, :3], block[:, 3:6], block[:, 6:]
+    axis_y1, valid_y1 = _unit_rows(point_a - point_c)
+    axis_y3, valid_y3 = _unit_rows(_cross_rows(axis_y1, point_b - point_c))
+    axis_y2, valid_y2 = _unit_rows(_cross_rows(axis_y3, axis_y1))
+    valid = valid_y1 & valid_y2 & valid_y3
+    if not valid.all():
+        invalid = ~valid
+        axis_y1[invalid] = axis_y2[invalid] = axis_y3[invalid] = 0.0
+    return axis_y1, axis_y2, axis_y3, valid
+
+
 def vabs_theta_to_property_ref_csys(theta_deg: float) -> np.ndarray:
     """Build the internal 9-value representation from a VABS ``theta_1`` angle.
 
@@ -212,6 +248,19 @@ def property_ref_csys_to_vabs_theta(
     return theta_deg
 
 
+def _csys_block_to_vabs_theta(block: np.ndarray, model_space: str) -> np.ndarray:
+    """Return VABS angles for a canonical block, with zero for degenerate rows."""
+    try:
+        idx_x2, idx_x3 = _MODEL_SPACE_TO_VABS_AXIS_INDICES[model_space]
+    except (KeyError, TypeError):
+        return np.zeros(len(block), dtype=float)
+
+    _, axis_y2, _, valid = _csys_block_to_axes(np.asarray(block, dtype=float))
+    theta_deg = np.rad2deg(np.arctan2(axis_y2[:, idx_x3], axis_y2[:, idx_x2]))
+    theta_deg[~valid | (np.abs(theta_deg) <= _EPS)] = 0.0
+    return theta_deg
+
+
 def property_ref_value_to_vabs_theta(
     value: object, model_space: str = ""
 ) -> float:
@@ -250,6 +299,58 @@ def coerce_property_ref_value_to_csys(value: object) -> np.ndarray:
     raise ValueError(
         "property_ref_csys values must be either a scalar legacy theta or contain exactly 9 values."
     )
+
+
+def _validate_local_csys_row(
+    value: object, source_name: str, block_index: int, row_index: int
+) -> np.ndarray:
+    """Coerce and validate one row, including its location in any error."""
+    try:
+        csys = coerce_property_ref_value_to_csys(value)
+        if not np.isfinite(csys).all():
+            raise ValueError("local coordinate values must be finite.")
+        property_ref_csys_to_axes(csys)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid {source_name} value at cell block {block_index}, "
+            f"element {row_index}: {exc}"
+        ) from exc
+    return csys
+
+
+def _resolve_local_csys_block(
+    source_block: Iterable[object], cell_block: CellBlock, source_name: str, block_index: int
+) -> np.ndarray:
+    """Return a detached, validated block in the canonical nine-value format."""
+    source_values = source_block if isinstance(source_block, np.ndarray) else list(source_block)
+    if len(source_values) != len(cell_block):
+        raise ValueError(
+            f"{source_name} cell block {block_index} has {len(source_values)} values, "
+            f"but cell block '{cell_block.type}' has {len(cell_block)} elements."
+        )
+
+    if (
+        isinstance(source_values, np.ndarray)
+        and source_values.shape == (len(cell_block), 9)
+        and source_values.dtype.kind in "biuf"
+    ):
+        block = np.array(source_values, dtype=float, copy=True)
+        finite = np.isfinite(block).all(axis=1)
+        # Skip nonfinite rows in geometric checks while retaining element order.
+        if finite.all():
+            *_, valid = _csys_block_to_axes(block)
+        else:
+            valid = finite.copy()
+            *_, valid[finite] = _csys_block_to_axes(block[finite])
+        for row_index in np.flatnonzero(~valid):
+            _validate_local_csys_row(block[row_index], source_name, block_index, row_index)
+        return block
+
+    rows = [
+        _validate_local_csys_row(value, source_name, block_index, row_index)
+        for row_index, value in enumerate(source_values)
+    ]
+    return np.asarray(rows, dtype=float).reshape((-1, 9))
 
 
 def resolve_element_local_csys(
@@ -307,31 +408,10 @@ def resolve_element_local_csys(
             f"{source_name} has {len(source_blocks)} cell blocks, but mesh has {len(cells)}."
         )
 
-    resolved_blocks: list[np.ndarray] = []
-    for block_index, (source_block, cell_block) in enumerate(zip(source_blocks, cells)):
-        source_values = list(source_block)
-        if len(source_values) != len(cell_block):
-            raise ValueError(
-                f"{source_name} cell block {block_index} has {len(source_values)} values, "
-                f"but cell block '{cell_block.type}' has {len(cell_block)} elements."
-            )
-
-        resolved_rows = []
-        for row_index, value in enumerate(source_values):
-            try:
-                csys = coerce_property_ref_value_to_csys(value)
-                if not np.isfinite(csys).all():
-                    raise ValueError("local coordinate values must be finite.")
-                property_ref_csys_to_axes(csys)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(
-                    f"Invalid {source_name} value at cell block {block_index}, "
-                    f"element {row_index}: {exc}"
-            ) from exc
-            resolved_rows.append(csys)
-        resolved_blocks.append(np.asarray(resolved_rows, dtype=float).reshape((-1, 9)))
-
-    return resolved_blocks
+    return [
+        _resolve_local_csys_block(source_block, cell_block, source_name, block_index)
+        for block_index, (source_block, cell_block) in enumerate(zip(source_blocks, cells))
+    ]
 
 
 def build_property_ref_axis_cell_data(

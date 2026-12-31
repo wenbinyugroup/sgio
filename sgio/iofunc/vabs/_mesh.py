@@ -4,11 +4,13 @@ I/O for VABS format
 from __future__ import annotations
 
 import logging
+from typing import Sequence, TextIO
 
 import numpy as np
 
 import sgio.utils as sutl
 from sgio.core.property_ref_csys import (
+    _csys_block_to_vabs_theta,
     property_ref_value_to_vabs_theta,
     vabs_theta_to_property_ref_csys,
 )
@@ -485,10 +487,15 @@ def _write_elements(
 
 
 def _write_property_id_ref_csys(
-    file, cell_prop_id, cell_csys, elem_ids,
-    model_space='', ref_y='x',
-    int_fmt:str='8d', float_fmt:str='20.12e'
-    ):
+    file: TextIO,
+    cell_prop_id: Sequence[Sequence[int]],
+    cell_csys: Sequence[Sequence[object]] | None,
+    elem_ids: Sequence[Sequence[int]],
+    model_space: str = '',
+    ref_y: str = 'x',
+    int_fmt: str = '8d',
+    float_fmt: str = '20.12e',
+) -> None:
     """Write the property id and reference csys (theta_1) to the file.
 
     Parameters
@@ -522,25 +529,33 @@ def _write_property_id_ref_csys(
     ])
 
     for i, block_data in enumerate(cell_prop_id):
-        # i-th cell/element block
+        if len(block_data) == 0:
+            continue
+        try:
+            csys_block = None if cell_csys is None else cell_csys[i]
+        except (IndexError, TypeError, ValueError):
+            csys_block = None
+
+        angles = None
+        if (
+            isinstance(csys_block, np.ndarray)
+            and csys_block.shape == (len(block_data), 9)
+            and csys_block.dtype.kind in "biuf"
+        ):
+            angles = _csys_block_to_vabs_theta(csys_block, model_space)
 
         for j, prop_id in enumerate(block_data):
-            # j-th cell/element in the i-th cell/element block
-            # Ensure integer types for elem_id and prop_id
-            prop_id = int(prop_id)
             elem_id = int(elem_ids[i][j])
+            theta_1 = 0.0
+            if angles is not None:
+                theta_1 = float(angles[j])
+            elif csys_block is not None:
+                try:
+                    theta_1 = property_ref_value_to_vabs_theta(csys_block[j], model_space)
+                except (IndexError, TypeError, ValueError):
+                    pass
 
-            try:
-                theta_1 = property_ref_value_to_vabs_theta(
-                    cell_csys[i][j], model_space=model_space
-                )
-            except (IndexError, TypeError, ValueError):
-                theta_1 = 0
-
-            _nums = [elem_id, prop_id, theta_1]
-            # print(_nums)
-
-            file.write(sfmt.format(*_nums))
+            file.write(sfmt.format(elem_id, int(prop_id), theta_1))
             file.write('\n')
 
     file.write('\n')

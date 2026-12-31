@@ -9,6 +9,7 @@ import tempfile
 import numpy as np
 import pytest
 
+from sgio.core import property_ref_csys as csys_helpers
 from sgio.core.mesh import CellBlock, SGMesh
 from sgio.core.property_ref_csys import (
     build_property_ref_csys_from_axis_cell_data,
@@ -514,3 +515,136 @@ $EndElementData
     np.testing.assert_allclose(parsed_mesh.cell_data["additional_rotation_1"][0], np.array([45.0]))
     np.testing.assert_allclose(parsed_mesh.cell_data["additional_rotation_2"][0], np.array([0.0]))
     np.testing.assert_allclose(parsed_mesh.cell_data["additional_rotation_3"][0], np.array([0.0]))
+
+
+@pytest.mark.unit
+def test_csys_block_to_axes_matches_scalar_conversion() -> None:
+    rng = np.random.default_rng(20261230)
+    cardinal = [vabs_theta_to_property_ref_csys(theta) for theta in (0.0, -90.0, 90.0, 180.0)]
+    block = np.vstack((rng.normal(size=(128, 9)), cardinal))
+
+    *axes, valid = csys_helpers._csys_block_to_axes(block)
+
+    expected_axes = np.array([property_ref_csys_to_axes(row) for row in block])
+    assert valid.all()
+    np.testing.assert_allclose(np.stack(axes, axis=1), expected_axes, atol=1e-12, rtol=0)
+
+
+@pytest.mark.unit
+def test_csys_block_to_axes_zeros_degenerate_rows_and_propagates_nan() -> None:
+    good = vabs_theta_to_property_ref_csys(90.0)
+    short_y1, collinear, nonfinite = good.copy(), good.copy(), good.copy()
+    short_y1[0] = 1e-12
+    collinear[3:6] = collinear[:3]
+    nonfinite[0] = np.nan
+    block = np.array([good, short_y1, collinear, nonfinite])
+
+    *axes, valid = csys_helpers._csys_block_to_axes(block)
+
+    np.testing.assert_array_equal(valid, [True, False, False, True])
+    np.testing.assert_array_equal(np.stack(axes)[:, 1:3], 0.0)
+    assert np.isnan(axes[1][-1]).all()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("invalid", ["degenerate", "nan", "infinite"])
+def test_resolve_element_local_csys_reports_first_invalid_row_in_block(invalid: str) -> None:
+    good = vabs_theta_to_property_ref_csys(90.0)
+    bad = good.copy()
+    if invalid == "degenerate":
+        bad[3:6] = bad[:3]
+        reason = "points a, b, and c must not be collinear"
+    else:
+        bad[0] = np.nan if invalid == "nan" else np.inf
+        reason = "local coordinate values must be finite"
+    later_bad = np.full(9, np.nan)
+    cell_data = {"element_local_csys": [np.array([good]), np.array([good, bad, later_bad])]}
+    cells = [CellBlock("quad", np.zeros((count, 4), dtype=int)) for count in (1, 3)]
+
+    with pytest.raises(ValueError) as error:
+        resolve_element_local_csys(cell_data, cells)
+
+    assert str(error.value).startswith(
+        "Invalid element_local_csys value at cell block 1, element 1: "
+    )
+    assert reason in str(error.value)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", [(3,), (3, 1)])
+def test_resolve_element_local_csys_expands_legacy_theta(shape: tuple[int, ...]) -> None:
+    angles = [0.0, -90.0, 180.0]
+    cell_data = {"property_ref_csys": [np.array(angles).reshape(shape)]}
+    cells = [CellBlock("quad", np.zeros((len(angles), 4), dtype=int))]
+
+    resolved = resolve_element_local_csys(cell_data, cells)
+
+    assert resolved is not None
+    expected = [vabs_theta_to_property_ref_csys(angle) for angle in angles]
+    np.testing.assert_array_equal(resolved[0], expected)
+
+
+@pytest.mark.unit
+def test_resolve_element_local_csys_returns_an_independent_copy() -> None:
+    block = np.array([vabs_theta_to_property_ref_csys(90.0)])
+    cells = [CellBlock("quad", np.zeros((1, 4), dtype=int))]
+
+    resolved = resolve_element_local_csys({"element_local_csys": [block]}, cells)
+
+    assert resolved is not None
+    np.testing.assert_array_equal(resolved[0], block)
+    assert not np.shares_memory(resolved[0], block)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_space, permutation", [
+    ("", [0, 1, 2]), ("xy", [1, 2, 0]), ("yz", [0, 1, 2]), ("zx", [2, 0, 1]),
+])
+def test_csys_block_to_vabs_theta_matches_scalar_conversion(
+    model_space: str, permutation: list[int]
+) -> None:
+    rng = np.random.default_rng(20261230)
+    angles = [0.0, -90.0, 90.0, 180.0, 5e-13, -5e-13, 2e-12]
+    cardinal = [vabs_theta_to_property_ref_csys(theta) for theta in angles]
+    block = np.vstack((rng.normal(size=(128, 9)), cardinal))
+    block = block.reshape(-1, 3, 3)[:, :, permutation].reshape(-1, 9)
+
+    actual = csys_helpers._csys_block_to_vabs_theta(block, model_space)
+
+    expected = [property_ref_csys_to_vabs_theta(row, model_space) for row in block]
+    np.testing.assert_allclose(actual, expected, atol=1e-12, rtol=0)
+    assert actual[-3:-1].tolist() == [0.0, 0.0]
+    assert actual[-1] > 0.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case, expected", [
+    ("missing", ["0.000000000000e+00"] * 3),
+    ("degenerate", ["4.500000000000e+01", "0.000000000000e+00", "-9.000000000000e+01"]),
+    ("wrong_shape", ["4.500000000000e+01", "0.000000000000e+00", "-9.000000000000e+01"]),
+    ("nan", ["4.500000000000e+01", "nan", "-9.000000000000e+01"]),
+    ("short_block", ["4.500000000000e+01", "-9.000000000000e+01", "0.000000000000e+00"]),
+])
+def test_vabs_writer_preserves_angles_around_invalid_values(
+    case: str, expected: list[str]
+) -> None:
+    before = vabs_theta_to_property_ref_csys(45.0)
+    after = vabs_theta_to_property_ref_csys(-90.0)
+    nonfinite = before.copy()
+    nonfinite[3] = np.nan
+    blocks = {
+        "missing": None,
+        "degenerate": [np.array([before, np.zeros(9), after])],
+        "wrong_shape": [[before, [1.0, 2.0], after]],
+        "nan": [np.array([before, nonfinite, after])],
+        "short_block": [np.array([before, after])],
+    }
+    buffer = StringIO()
+
+    _write_property_id_ref_csys(buffer, [[3, 4, 5]], blocks[case], [[11, 12, 13]])
+
+    expected_lines = [
+        f"{element_id:8d}{property_id:8d}{theta:>20}\n"
+        for element_id, property_id, theta in zip([11, 12, 13], [3, 4, 5], expected)
+    ]
+    assert buffer.getvalue() == "".join(expected_lines) + "\n"
